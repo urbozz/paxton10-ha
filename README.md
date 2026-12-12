@@ -4,7 +4,7 @@
 
 This custom integration connects Home Assistant to a Paxton10 access control server. It shows each door's lock state, fires an event for each door event in the Paxton log, can show the status of the door controllers and entry panels, and, if you turn it on, adds an **Open** button for each door, gate, and barrier.
 
-It uses the Paxton10 web app's internal API. Paxton doesn't document or support that API, so a Paxton software upgrade can break the integration. It was built against Paxton10 4.11 SR1 (`4.11.9753.20528`), and also runs on 4.12 (`4.12.9798.29428`).
+It uses the Paxton10 web app's internal API. Paxton doesn't document or support that API, so a Paxton software upgrade can break the integration. It was built against Paxton10 4.11 SR1 (`4.11.9753.20528`), and also runs on 4.12 (`4.12.9798.29428`) and 4.13 (`4.13.9804.22498`).
 
 Paxton10 for Home Assistant is an unofficial community project, not affiliated with or endorsed by Paxton Access Ltd. Product names, trademarks, and logos are the property of their respective owners, and are used only to identify the system this integration works with.
 
