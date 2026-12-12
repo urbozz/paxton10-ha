@@ -65,6 +65,13 @@ class PaxtonSignInRejected(PaxtonError):
     """
 
 
+class PaxtonSignInPaced(PaxtonError):
+    """Not sent: the last sign-in failed and the next try isn't due yet.
+
+    Nothing reached the server, so a poll loop mustn't count it as another failure.
+    """
+
+
 class PaxtonBlockedRequest(PaxtonError):
     """The client refused to send a request that isn't on an allowlist."""
 

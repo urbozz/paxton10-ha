@@ -18,6 +18,7 @@ from homeassistant.helpers import issue_registry as ir
 from custom_components.paxton10.api import (
     RECORD_SEPARATOR,
     PaxtonError,
+    PaxtonSignInPaced,
     RemoteTransport,
 )
 from custom_components.paxton10.const import (
@@ -772,3 +773,109 @@ async def test_sign_in_backoff_paces_every_loop(
         with pytest.raises(PaxtonError, match="next try in"):
             await conn.get("/x")
     assert len(server.sent("POST", "/token")) == sent
+
+
+async def test_paced_sign_in_does_not_grow_the_poll_backoff(
+    hass: HomeAssistant, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """11 Dec 2026: a call refused locally by sign-in pacing sent nothing, but doubled the device
+    poll's wait as if the server had failed again, so entities came back 2 minutes late."""
+    from custom_components.paxton10 import source as source_mod
+
+    entry = await setup(hass)
+    src = source(entry)
+    await src.async_stop()
+    delays: list[float] = []
+    calls = {"n": 0}
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) > 4:
+            raise asyncio.CancelledError
+
+    async def outage() -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise PaxtonError("GET /api/v1/System/Summary: no reply within 20 s")
+        if calls["n"] in (2, 3):
+            raise PaxtonSignInPaced("sign-in failed; next try in 8 s")
+
+    received: list[Any] = []
+
+    async def cb(update: Any) -> None:
+        received.append(update)
+
+    src._callback = cb
+    monkeypatch.setattr(source_mod, "_sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await src._run(outage, 30, "devices")
+    # One real failure doubles the wait once; the paced refusals keep it there.
+    assert delays == [30, 60, 60, 60, 30]
+    # Entities stay unavailable while refused: each refusal is still reported.
+    assert len(received) == 3
+
+
+async def test_sign_in_wakes_the_failing_device_poll(hass: HomeAssistant, server: FakeServer) -> None:
+    """11 Dec 2026: the network was back at about 22:43:10, but the device poll slept out its
+    120 s backoff, so entities stayed unavailable until 22:45:26. The first sign-in that works
+    again must wake it."""
+    entry = await setup(hass)
+    src = source(entry)
+    conn = coordinator(entry).conn
+    src._device_wake.clear()
+
+    # A sign-in while the device poll is healthy (token renewal) leaves it on its schedule.
+    await conn._drop()
+    await conn.get("/api/v1/System/Summary")
+    assert not src._device_wake.is_set()
+
+    # A sign-in while it's failing wakes it now.
+    src._failing_kinds.add("devices")
+    await conn._drop()
+    await conn.get("/api/v1/System/Summary")
+    assert src._device_wake.is_set()
+
+    # Once stopped, the source no longer hears about sign-ins.
+    await src.async_stop()
+    src._device_wake.clear()
+    await conn._drop()
+    await conn.get("/api/v1/System/Summary")
+    assert not src._device_wake.is_set()
+
+
+async def test_sign_in_failures_warn_once_per_outage(
+    hass: HomeAssistant, server: FakeServer, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A 3-minute server restart logged a warning for every sign-in attempt. Warn on the first,
+    and again only when the reason changes (refused, then 502, says the server is starting)."""
+    from custom_components.paxton10 import connection as connection_mod
+
+    clock = [1000.0]
+    monkeypatch.setattr(connection_mod, "_monotonic", lambda: clock[0])
+    entry = await setup(hass)
+    conn = coordinator(entry).conn
+
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "sign-in" in r.getMessage()]
+
+    async def attempt() -> None:
+        clock[0] += 400  # past any sign-in backoff
+        await conn._drop()
+        try:
+            await conn.get("/api/v1/System/Summary")
+        except PaxtonError:
+            pass
+
+    server.status["/token"] = 502
+    for _ in range(3):
+        await attempt()
+    assert len(warnings()) == 1
+    server.status["/token"] = 503  # a new reason is worth a line
+    await attempt()
+    await attempt()
+    assert len(warnings()) == 2
+    del server.status["/token"]
+    await attempt()  # signed in: the outage is over
+    server.status["/token"] = 502
+    await attempt()  # the next outage warns again
+    assert len(warnings()) == 3

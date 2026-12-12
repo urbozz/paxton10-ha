@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any
 
-from .api import PaxtonAuthError, PaxtonError
+from .api import PaxtonAuthError, PaxtonError, PaxtonSignInPaced
 from .connection import PaxtonConnection, PaxtonForbidden, PaxtonNotFound
 from .const import (
     DEVICE_FULL_INTERVAL,
@@ -147,6 +147,7 @@ class PollingSource(UpdateSource):
         self._summary_watch = _watch(site.summary)
         self._callback: UpdateCallback | None = None
         self._tasks: list[asyncio.Task[None]] = []
+        self._failing_kinds: set[str] = set()  # poll loops whose last try failed
         self.last_event_id: str | None = None  # newest event seen, for diagnostics
         self._seen: deque[str] = deque(maxlen=SEEN_EVENT_IDS)
         self._seen_set: set[str] = set()
@@ -167,6 +168,7 @@ class PollingSource(UpdateSource):
 
     async def async_start(self, callback: UpdateCallback) -> None:
         self._callback = callback
+        self._conn.on_signed_in = self._signed_in
         # Baseline the event log first, so events from before startup are never replayed.
         try:
             await self.poll_events()
@@ -187,7 +189,14 @@ class PollingSource(UpdateSource):
     async def _events_loop(self) -> None:
         await self._run(self.poll_events, self._event_interval, KIND_EVENTS)
 
+    def _signed_in(self) -> None:
+        """Paxton answers again: a device poll in backoff retries now, not after up to 5 minutes."""
+        if KIND_DEVICES in self._failing_kinds:
+            self._device_wake.set()
+
     async def async_stop(self) -> None:
+        if self._conn.on_signed_in == self._signed_in:
+            self._conn.on_signed_in = None
         for task in self._tasks:
             task.cancel()
         for task in self._tasks:
@@ -212,6 +221,7 @@ class PollingSource(UpdateSource):
             try:
                 await poll()
                 failures = 0
+                self._failing_kinds.discard(kind)
                 if kind == KIND_EVENTS and self.events_forbidden:
                     return  # nothing to poll; the warning has been logged
             except PaxtonAuthError as err:
@@ -221,13 +231,21 @@ class PollingSource(UpdateSource):
                 if self._callback:
                     await self._callback(SourceUpdate(kind, error=err))
                 return
+            except PaxtonSignInPaced as err:
+                # Nothing was sent: another loop's sign-in failed moments ago. Keep the entities
+                # unavailable, but don't wait longer; the next sign-in that works wakes this loop.
+                self._failing_kinds.add(kind)
+                if self._callback:
+                    await self._callback(SourceUpdate(kind, error=err))
             except PaxtonError as err:
                 failures = min(failures + 1, 6)
+                self._failing_kinds.add(kind)
                 if self._callback:
                     await self._callback(SourceUpdate(kind, error=err))
             except Exception as err:
                 _LOGGER.exception("Unexpected error in Paxton10 poll")
                 failures = min(failures + 1, 6)
+                self._failing_kinds.add(kind)
                 if self._callback:
                     await self._callback(SourceUpdate(kind, error=PaxtonError(str(err))))
 

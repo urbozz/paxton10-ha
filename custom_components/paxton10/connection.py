@@ -22,6 +22,7 @@ from .api import (
     PaxtonBlockedRequest,
     PaxtonClient,
     PaxtonError,
+    PaxtonSignInPaced,
     PaxtonSignInRejected,
     RemoteTransport,
     Response,
@@ -94,6 +95,9 @@ class PaxtonConnection:
         self._sign_in_delay = 0.0
         self._next_sign_in = 0.0  # monotonic time before which no sign-in is tried
         self._rejected_since: float | None = None  # first generic refusal since the last sign-in
+        # Called after every sign-in that works, so a poll loop in backoff can retry at once.
+        self.on_signed_in: Callable[[], None] | None = None
+        self._failures_logged: set[str] = set()  # sign-in failures already warned about this outage
 
     async def connect(self) -> None:
         """Sign in on the first route that works. Auth errors are final: the password is wrong on every route."""
@@ -107,7 +111,7 @@ class PaxtonConnection:
             raise PaxtonError("connection closed")
         now = _monotonic()
         if now < self._next_sign_in:
-            raise PaxtonError(f"sign-in failed; next try in {math.ceil(self._next_sign_in - now)} s")
+            raise PaxtonSignInPaced(f"sign-in failed; next try in {math.ceil(self._next_sign_in - now)} s")
         last: PaxtonError | None = None
         for route, target in self._routes:
             client = create_client(self._session, route, target, self.allow_writes)
@@ -124,21 +128,34 @@ class PaxtonConnection:
                 if now - self._rejected_since >= SIGN_IN_REJECTED_GRACE:
                     self._sign_in_failed()
                     raise PaxtonAuthError(f"{err}, for {SIGN_IN_REJECTED_GRACE / 60:.0f} minutes") from err
-                _LOGGER.warning("Paxton10 sign-in over %s failed: %s", route, err)
+                self._log_sign_in_failure(route, err)
                 last = err
                 continue
             except PaxtonError as err:
                 await client.close()
-                _LOGGER.warning("Paxton10 sign-in over %s failed: %s", route, err)
+                self._log_sign_in_failure(route, err)
                 last = err
                 continue
             if route != self._routes[0][0]:
                 _LOGGER.warning("Paxton10 is using the fallback route (%s)", route)
             self._client, self.active_route = client, route
             self._sign_in_delay, self._next_sign_in, self._rejected_since = 0.0, 0.0, None
+            self._failures_logged.clear()
+            if self.on_signed_in:
+                self.on_signed_in()
             return
         self._sign_in_failed()
         raise last or PaxtonError("no route configured")
+
+    def _log_sign_in_failure(self, route: str, err: PaxtonError) -> None:
+        """Warn once per outage, and again when the reason changes: refused, then HTTP 502, is a
+        server starting up. Repeats go to debug; the coordinator already logs unavailable and back."""
+        reason = f"{route}: {err}"
+        if reason in self._failures_logged:
+            _LOGGER.debug("Paxton10 sign-in over %s failed again: %s", route, err)
+            return
+        self._failures_logged.add(reason)
+        _LOGGER.warning("Paxton10 sign-in over %s failed: %s", route, err)
 
     def _sign_in_failed(self) -> None:
         self._sign_in_delay = min(max(self._sign_in_delay * 2, SIGN_IN_BACKOFF_START), SIGN_IN_BACKOFF_MAX)
