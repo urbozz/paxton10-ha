@@ -4,7 +4,7 @@
 
 This custom integration connects Home Assistant to a Paxton10 access control server. It shows each door's lock state, fires an event for each door event in the Paxton log, can show the status of the door controllers and entry panels, and, if you turn it on, adds an **Open** button for each door, gate, and barrier.
 
-It uses the Paxton10 web app's internal API. Paxton doesn't document or support that API, so a Paxton software upgrade can break the integration. It was built against Paxton10 4.11 SR1 (`4.11.9753.20528`), and also runs on 4.12 (`4.12.9798.29428`) and 4.13 (`4.13.9804.22498`).
+It uses the Paxton10 web app's internal API. Paxton doesn't document or support that API, so a Paxton software upgrade can break the integration. It was built against Paxton10 4.11 SR1 (`4.11.9753.20528`), and also runs on 4.12 (`4.12.9798.29428`) and 4.13 (`4.13.9804.22498` and `4.13.9838.28844`).
 
 Paxton10 for Home Assistant is an unofficial community project, not affiliated with or endorsed by Paxton Access Ltd. Product names, trademarks, and logos are the property of their respective owners, and are used only to identify the system this integration works with.
 
@@ -63,18 +63,19 @@ Home Assistant stores only the SHA-1 password hash that the Paxton10 sign-in exp
 | Include controllers and entry panels | See [Options](#options). |
 | Include user names in events | See [Options](#options). |
 
-To change the connection or the Paxton account later, open the integration and click **Reconfigure**. You can switch to another account on the same site without deleting the integration, so entity names, areas, and dashboards are kept. Enter the new account's password; to change only the address, leave the password blank to keep the current one. Reconfigure refuses a server that belongs to a different site. If the password changes, Home Assistant asks you to sign in again.
+To change the connection or the Paxton account later, open the integration, click the three dots, then click **Reconfigure**. You can switch to another account on the same site without deleting the integration, so entity names, areas, and dashboards are kept. Enter the new account's password; to change only the address, leave the password blank to keep the current one. Reconfigure refuses a server that belongs to a different site. If you switch between Direct and Remote while a fallback route is on, also update the fallback address in **Configure**: Reconfigure doesn't change it, and it must belong to the other route. If the password changes, Home Assistant asks you to sign in again.
 
 ## Paxton account permissions
 
-Paxton10 controls what an account can do with two kinds of permission. Building permissions say which doors the user can open. Software permissions say what the user can see and change in the Paxton10 software, set per group as Full, Read, or Events.
+Paxton10 controls what an account can do with two kinds of permission. Building permissions say which doors the user can open. Software permissions say what the user can see and change in the Paxton10 software. Each part of the software is set to Full, Read, or Events.
 
 | What the integration does | What the Paxton account needs |
 |---|---|
-| Door state, the Lock sensor, and door events | Events or Read permission on the doors. |
+| Doors, their names, and the Lock sensor | Read permission on the doors. |
+| The door each event happened at | Events permission on the doors. |
 | The event log | The **Reports** software permission. Without it, the integration logs a warning and fires no door events. Everything else keeps working. |
 | Controllers, entry panels, and the summary | Permission to see them in Paxton10. The exact setting hasn't been mapped yet. Without it, those entities aren't created. |
-| **Open** buttons | Building permission to each door: the same access the user would need to open it with a credential. Without it, the release fails. |
+| **Open** buttons | Read permission on the doors: without it, Paxton10 4.11 doesn't let the account open them from software. Paxton's lockdown application note (APN-0063) says that software opens also follow the user's building permissions, so give the account building permission to each door it opens. How Paxton refuses an account without it hasn't been tested. |
 
 The integration never changes Paxton's configuration, so it doesn't need Full permission.
 
@@ -89,8 +90,8 @@ Then create a software permission for them, apply it to their own person record,
 | Software element | Read | Events | Why |
 |---|---|---|---|
 | Reports | Yes | | The event log. |
-| Devices, or the device groups the person uses | Yes | | The doors, their names and state, and opening them. Without Read, the person's events show only a reader's serial number. |
-| The device groups the person uses | | Yes | Adds which door each of their events happened at. It doesn't add other people's events. |
+| Devices, or the device groups the person uses | Yes | | The doors, their names and state, and opening them. |
+| The device groups the person uses | | Yes | Adds which door each of their events happened at. Without it, the events carry only a reader's serial number. It doesn't add other people's events. |
 | People: the person's own group | | Yes | Their events, and no one else's. |
 
 Leave everything else unticked, including Software events and Hardware events.
@@ -99,10 +100,11 @@ With this set-up, tested on 4.11:
 
 - Door events, from the event log and the live feed, are only that person's own, including their opens from software. Other people's events, exit button presses, and intercom calls don't appear.
 - The Lock sensors still show every unlock and relock of the doors the account can see, without saying who. A door's real lock state isn't personal data.
-- **Open** works on the doors the person's building permissions allow.
 - The server's summary sensors (Active users and the others) are site-wide figures.
 - Leave **Include controllers and entry panels** off: a person's own login rarely needs the building's hardware, and it saves most of the traffic, which matters if each person's Home Assistant uses Remote.
 - Each of the integration's sign-ins appears in Paxton's event log under that person's name.
+
+**Not tested:** whether **Open** is limited to the doors the person can open with a credential. Paxton's documentation says software opens follow building permissions (APN-0063). Before you turn on **Allow door control** for a login like this, check that **Open** fails on a door the person has no building permission for.
 
 ## Options
 
@@ -111,7 +113,7 @@ Open the integration and click **Configure**.
 | Option | Default | Description |
 |---|---|---|
 | Allow door control | Off | Adds an **Open** button for each door, gate, and barrier (Paxton calls them access points). When off, Home Assistant creates no buttons and the client refuses every write. |
-| Include controllers and entry panels | Off | Adds a device for each controller and entry panel, with Connectivity, Status, Battery, Battery state, Power supply, Firmware, and IP address. Reading them is about 80% of the integration's traffic, so leave it off if you only need doors, their lock state, events, and **Open**, as most users do. Turn it on to monitor the building's hardware, for example to be told when a controller goes offline or loses mains power. Turning it off removes those devices. Installs from before version 0.7.12 keep it on. |
+| Include controllers and entry panels | Off | Adds a device for each controller and entry panel, with Connectivity, Status, Battery, Battery state, Power supply, Firmware, and IP address. Reading them is most of the integration's traffic on a site with several controllers (about 80% on Direct at the 13-door test site), so leave it off if you only need doors, their lock state, events, and **Open**, as most users do. Turn it on to monitor the building's hardware, for example to be told when a controller goes offline or loses mains power. Turning it off removes those devices. Installs from before version 0.7.12 keep it on. |
 | Use a fallback route | Off | If the configured route fails, try the other one. Home Assistant raises a repair issue while it uses the fallback. Every hour it tests the main route on a separate connection, and switches back only once that connection signs in. |
 | Fallback address or remote ID | Empty | The address or remote ID for the fallback route. Required when the fallback is on. |
 | Include user names in events | Off | Adds the user's name to door events. User names are personal data. |
@@ -119,7 +121,7 @@ Open the integration and click **Configure**.
 
 Changing an option reloads the integration.
 
-How often the integration reads from Paxton isn't an option: Home Assistant doesn't let integrations offer polling intervals. The intervals are fixed, and chosen to keep traffic low. See [How data updates](#how-data-updates).
+How often the integration reads from Paxton isn't an option. Home Assistant's rules for its own integrations say that polling intervals shouldn't be configurable, and this integration follows them. The intervals are fixed, and chosen to keep traffic low. See [How data updates](#how-data-updates).
 
 ## Supported devices
 
@@ -139,7 +141,7 @@ Contacts, push buttons, break glass units, and other inputs in the device tree a
 | Device | Entity | Notes |
 |---|---|---|
 | Server | Active users, Total users, Unacknowledged alarms, Offline devices | From `System/Summary`. Created only if the account can read it. Active users is Paxton's own count, which Paxton can leave hours out of date: see [Known limitations](#known-limitations). |
-| Server | Total devices, Software version | Diagnostic. |
+| Server | Total devices, Software version | Diagnostic. Total devices comes from the same summary, so it needs the same permission. |
 | Door | Open (button) | Only when **Allow door control** is on. Releases the door for its door open time, the same as opening it from the Paxton10 software, then it relocks. There's no command to keep a door unlocked or to lock it: see [Known limitations](#known-limitations). If Paxton accepts the request but the door doesn't unlock within 5 seconds, the press fails with an error. |
 | Door | Event (event) | Named after the door, for example `event.main_entrance_door`. See [Events](#events). |
 | Door | Lock (binary sensor) | On while the door is unlocked: for its door open time after a credential, exit button, or **Open** press, while a time profile or toggle operating mode keeps it unlocked, while a fire alarm releases it, or while it's held open. Off while locked. The `door_state` attribute gives Paxton's state: `locked`, `unlocked`, `forced_or_left_open`, `offline`, or `online`. Unavailable while Paxton reports the door offline, and unknown while it reports `online`, which says the door is connected but not whether it's locked. Created only if the server and account can read door state. |
@@ -201,26 +203,26 @@ The integration fires a `paxton10_event` event on the Home Assistant event bus f
 
 The numbers come from the Paxton10 4.11 web app, except the intercom types, which were read from a live event log. Types 2, 3, 4, 8 to 11, 16, 17, 18, and 708 haven't been seen live yet, so their descriptions follow the web app's names for them.
 
-Events that aren't about a door, such as the sign-in types, fire `paxton10_event` with `entity_id` and `device_id` set to `null`, and don't trigger a door's event entity. They still appear in **Logbook**, for example "Paxton10 logged a sign-in by Alex Smith".
+Events that aren't about a door, such as the sign-in types, fire `paxton10_event` with `entity_id` and `device_id` set to `null`, and don't trigger a door's event entity. They still appear in **Activity**, for example "Paxton10 logged a sign-in by Alex Smith".
 
 Events from before Home Assistant started are never replayed.
 
-Each event also appears in **Logbook**, and in the door's **Activity** on its device page, for example "Front Door logged access permitted by Alex Smith (credential: Keyfob 12)". The user's name appears only when **Include user names in events** is on, and the credential's name only when **Include credential names in events** is on.
+Each event also appears in **Activity**, both in the sidebar and on the door's device page, for example "Front Door logged access permitted by Alex Smith (credential: Keyfob 12)". The user's name appears only when **Include user names in events** is on, and the credential's name only when **Include credential names in events** is on.
 
 ## How data updates
 
 - **Events:** live, on Direct and Remote. The integration subscribes to the server's live event feed, the same one the Paxton10 web app uses, and fires each event as it arrives. On Direct that's usually within a second. With **Include user names in events** on, an event whose live message names the user by ID only first waits for one event log read to get the name. On Paxton10 4.11, fob and card events arrive with the name, and software opens don't. If that read fails, the event still fires, without the name. Every 5 minutes the integration also reads the event log, in case the feed missed one.
 - **Events while the live feed is down:** every 10 seconds, the integration reads the newest 50 entries in the event log and fires the ones it hasn't seen. It tries the live feed again with backoff, up to every 5 minutes.
-- **Door lock state:** live on the same feed, and also read every 30 seconds. A poll never overwrites a newer live update.
+- **Door lock state:** live on the same feed, and also read every 30 seconds. A poll never overwrites a newer live update. A door added while Home Assistant is running uses only the 30-second read until the live feed next reconnects.
 - **Summary:** every 30 seconds. The figures are Paxton's own, and Paxton doesn't always keep them up to date: see [Known limitations](#known-limitations).
-- **Controllers and entry panels** (connectivity, status, battery, power supply, firmware), only with **Include controllers and entry panels** on: the full list is large, about 57 KB per controller, so it's read only when needed. That's straight away when the summary's offline device or unacknowledged alarm count changes, or when a controller reports a hardware event (such as a restart, a reinstate, going offline or online, a power failure, or a low battery), and otherwise every 10 minutes (30 minutes on Remote). The hourly layout check reads the list too, and counts as one of these reads. A restart or reinstate shows within about a second, through its hardware event. Going offline should log a hardware event too, but that hasn't been seen on a live site yet; failing that, it shows once Paxton's offline device count changes, or at the next controller read. A change that moves neither count and logs no event, such as a firmware version, can take up to 10 minutes (30 on Remote) to show.
-- **Layout:** every hour, the integration reads the device tree again, and the controller list if **Include controllers and entry panels** is on. It adds new doors and devices at once. It removes a door or device only when two of these checks in a row don't find it, so one incomplete reply from Paxton can't remove your doors. Until then, a missing door keeps its last known state. If Paxton returns no doors at all, or no controllers at all, the integration treats that as a fault and keeps them. You can delete a device yourself, from its page, once it's gone from the server.
+- **Controllers and entry panels** (connectivity, status, battery, power supply, firmware), only with **Include controllers and entry panels** on: the full list is large, about 57 KB per controller, so it's read only when needed. That's straight away when the summary's offline device or unacknowledged alarm count changes, or when a controller reports a hardware event (such as a restart, a reinstate, going offline or online, a power failure, or a low battery), and otherwise every 10 minutes (30 minutes on Remote). If the account can't read the summary, nothing else would show a change, so the list is read every 30 seconds instead. The hourly layout check reads the list too, and counts as one of these reads. A restart or reinstate shows within about a second, through its hardware event. Going offline should log a hardware event too, but that hasn't been seen on a live site yet; failing that, it shows once Paxton's offline device count changes, or at the next controller read. A change that moves neither count and logs no event, such as a firmware version, can take up to 10 minutes (30 on Remote) to show.
+- **Layout:** every hour, the integration reads the device tree again, and the controller list if **Include controllers and entry panels** is on. It adds new doors and devices at once. It removes a door or device only when two of these checks in a row don't find it, so one incomplete reply from Paxton can't remove your doors. Until then, a missing door stays available, and a missing controller or entry panel shows as unavailable. A door that was already missing when Home Assistant started is unavailable until Paxton lists it again. If Paxton returns no doors at all, or no controllers at all, the integration treats that as a fault and doesn't remove them. You can delete a device yourself, from its page, once it's gone from the server.
 
-If the device read fails, every entity becomes unavailable and Home Assistant logs it once. An event log read that fails does the same only while the live feed is down. Entities stay unavailable until the read that failed succeeds again. A success on the other read doesn't hide the failure. Each read retries with backoff up to 5 minutes. Tokens last 12 hours. The integration signs in again by itself when a token expires. After a failed sign-in, it waits 10 seconds before the next one, doubling up to 5 minutes. If Paxton says the username or password is wrong, polling stops and Home Assistant asks you to sign in again, so a changed password can't lock the account. While the Paxton server starts up, for example after an upgrade, Paxton can refuse a sign-in for a short time without saying the credentials are wrong. The integration retries that, and only asks you to sign in again if it lasts 15 minutes.
+If the 30-second read fails (the summary, door state, or the controller list when it's due), every entity becomes unavailable and Home Assistant logs it once. An event log read that fails does the same only while the live feed is down. Entities stay unavailable until the read that failed succeeds again. A success on the other read doesn't hide the failure. The 30-second read tries again after a minute, then with backoff up to 5 minutes, and straight away once Paxton accepts a sign-in again. While the live feed is down, the event log is still tried every 10 seconds. Tokens last 12 hours. The integration signs in again by itself when a token expires. After a failed sign-in, it waits 10 seconds before the next one, doubling up to 5 minutes. If Paxton says the username or password is wrong, polling stops and Home Assistant asks you to sign in again, so a changed password can't lock the account. While the Paxton server starts up, for example after an upgrade, Paxton can refuse a sign-in for a short time without saying the credentials are wrong. The integration retries that, and only asks you to sign in again if it lasts 15 minutes.
 
 While the live feed is up, a failed event log read leaves entities available, because the feed still delivers events. The integration tries the read again after at least 30 seconds, and usually within two minutes. If three of those reads in a row fail, it logs one warning.
 
-An event never fires twice, even when it arrives both live and from the event log. A live feed failure on its own doesn't make entities unavailable, because the event log covers the gap. Home Assistant logs at info level when the live feed connects and when it falls back to polling. Diagnostics show which is in use as `event_source`: `live` or `polling`.
+An event never fires twice, even when it arrives both live and from the event log. A live feed failure on its own doesn't make entities unavailable, because the event log covers the gap. Home Assistant logs at info level when the live feed connects and when it falls back to polling. Diagnostics show which is in use as `event_source`: `live` or `polling`, or `starting` for a moment after start-up.
 
 On Direct, the live feed is an ASP.NET SignalR 2 long poll at `/signalr` on the server. On Remote, the same events and door states arrive through Paxton's remote access relay, on the connection the integration already uses for everything else, so Remote needs no extra network access.
 
@@ -305,7 +307,7 @@ Entity IDs depend on your areas and names. Check them in **Settings > Devices & 
 
 - The API is undocumented and can change with any Paxton upgrade. Paxton publishes integration documentation for Net2 only, not Paxton10.
 - Paxton10 has no software command to keep a door unlocked or to lock it. Its software open is a timed release, which is what the **Open** button sends. A door stays unlocked only through Paxton10's own configuration: toggle operating mode, a time profile, triggers and actions, or a fire alarm. That's why the integration has an **Open** button and a Lock sensor, not a lock entity.
-- Paxton10 doesn't open a door from software while an intruder alarm covering it is armed, or while the door is in lockdown, unless the account is exempt from the lockdown. Paxton accepts the request anyway, so the integration waits up to 5 seconds for the door to unlock, and fails the press if it doesn't. Without door state, it can't check, and the press always succeeds.
+- Paxton10 doesn't open a door from software while an intruder alarm covering it is armed, or while the door is in lockdown, unless the account is exempt from the lockdown. Paxton accepts the request anyway, so the integration waits up to 5 seconds for the door to unlock, and fails the press if it doesn't. If the door is already unlocked, or the account can't read door state, it can't check, so the press succeeds once Paxton accepts it.
 - Lockdown events (lockdown activated or deactivated, doors entering or leaving lockdown) arrive as `other`.
 - While the live feed is down, events are polled. A door event can then take up to 10 seconds to appear.
 - The Lock sensor shows the lock state, not whether the door is physically open. Paxton only reports forced or left open with a door contact fitted, and the integration then shows it as unlocked, with `door_state` set to `forced_or_left_open`.
@@ -315,7 +317,7 @@ Entity IDs depend on your areas and names. Check them in **Settings > Devices & 
 - The Connectivity mapping comes from the Paxton10 web app's status list. Online and refreshing have been seen live. Offline, on battery, updating, rebooting, and reinstating haven't yet.
 - The controller list is large (about 57 KB per controller) because Paxton includes every input and output. That's why it's read every 10 minutes (30 on Remote), or when something changes, rather than every 30 seconds. Traffic scales with the number of controllers: about 8 MB a day per controller on Direct, and about 3 MB a day per controller on Remote. Before version 0.7.0, which read it every 30 seconds, it was about 165 MB a day per controller. The rest adds about 25 MB a day, depending on how busy the doors are. With **Include controllers and entry panels** off, the controller list is never read, so the integration uses only that 25 MB or so. On Remote, all of it goes through Paxton's relay, which Paxton doesn't support for this use and could limit.
 - **Active users** can be hours out of date. Paxton resets it at midnight UTC, and recalculates it only when a new session starts: when someone signs in to the Paxton10 web app, or when Home Assistant starts or reloads the integration. It doesn't change each time someone uses a credential, and reading it more often doesn't help. Signing in again on a schedule would refresh it, but every sign-in adds an "operator logged on" entry to Paxton's event log, so the integration doesn't. Use door events for anything that needs to be timely. The offline device count comes from the same summary. A controller that restarts or is reinstated also logs a hardware event, which triggers a controller read straight away; going offline is expected to as well, but that hasn't been seen on a live site yet.
-- Lists are read 100 items at a time, and only the first 100 are read: the controllers, the entry panels, and each group in the device tree. A site with more than 100 of any of these would be missing the rest. The largest site tested has 13 doors.
+- Lists are read 100 items at a time, and only the first 100 are read: the controllers, the entry panels, and each group in the device tree. Only the first 200 groups are read. A site with more than this would be missing the rest. The largest site tested has 13 doors.
 - The server isn't discovered automatically. Enter its address yourself.
 
 ## Safety rules
@@ -325,7 +327,7 @@ These rules are enforced in the client (`api.py`) and are covered by the tests:
 - The client never sends `DELETE`. `DELETE /api/v2/Events/All` wipes the server's whole event log.
 - The client sends `POST` or `PUT` only to paths on its allowlist. The only write on that list is door release (`/api/v2/System/ActivateAppliances`), and it's blocked unless **Allow door control** is on.
 - The integration never calls endpoints that look like reads but change configuration, such as `POST /api/v2/device/states`, or `POST` and `PUT` on users, time constraints, dashboards, or permissions.
-- Tokens, passwords, and hashes are never logged. Diagnostics redact credentials, addresses, serial numbers, the site ID, user names, and credential names.
+- Tokens, passwords, and hashes are never logged. Diagnostics redact credentials, addresses, serial numbers, the site ID, the system and server names, user names, and credential names. They do include door names and the names of door groups, so read the file before you share it.
 - If the account isn't allowed to read something (HTTP 403 or 405, or 404 for door state), the integration skips those entities instead of failing. A 401 means the sign-in was rejected: the integration signs in again once, and if Paxton says the username or password is wrong, Home Assistant asks you to sign in again. Any other sign-in failure, such as HTTP 502 while the Paxton server restarts, is retried like a network error. So is a refusal that doesn't say the credentials are wrong, unless it lasts 15 minutes.
 
 ## Troubleshooting
@@ -333,12 +335,12 @@ These rules are enforced in the client (`api.py`) and are covered by the tests:
 | Symptom | What to check |
 |---|---|
 | **Can't connect** during setup | For Direct, check that Home Assistant can reach the server on port 443. For Remote, check that remote access is on in Paxton10. |
-| **The username or password is wrong** | Sign in to the Paxton10 web UI with the same account. |
-| **Open** fails: the door didn't unlock within 5 seconds | Check whether an intruder alarm covering the door is armed, whether the door is in lockdown, and whether the door is online. Also check that the account has building permission to the door. |
+| **The username or password is wrong** | Sign in to the Paxton10 web app with the same account. |
+| **Open** fails: the door didn't unlock within 5 seconds | Check whether an intruder alarm covering the door is armed, whether the door is in lockdown, and whether the door is online. Also check that the account has Read permission on the door, and building permission to it: see [Paxton account permissions](#paxton-account-permissions). |
 | Fewer entities than expected | No controllers or entry panels: check **Include controllers and entry panels** in **Configure**, which is off for new installs. Otherwise the account may lack permission for devices or the summary: try an administrator account to compare. |
 | No door events, and the log says the account can't read the event log | The Paxton account lacks the **Reports** permission, which the event log needs. Everything else keeps working without it. Grant the permission in Paxton10, then reload the integration. |
 | No door events | Download diagnostics (open the integration, click the three dots, then **Download diagnostics**) and check `event_log_forbidden` and `event_source`. `event_log_forbidden: true` means the account lacks the **Reports** permission (see the row above). If the event log can't be read, the Home Assistant log says so: after three failed reads in a row while the live feed is up, or straight away while it's down, when every entity also becomes unavailable. For more detail, turn on debug logging for `custom_components.paxton10`. `last_event_id` isn't a health check: it's `null` while the event log is empty or unreadable, and it can be set by the start-up read alone. |
-| **Paxton10 is using the fallback route** repair | The main route failed. Check the network path. The repair clears itself once the main route works again. |
+| **Paxton10 is using the fallback route** repair | The main route failed. Check the network path. The repair clears itself within an hour of the main route working again. |
 
 For more answers, see the [FAQ](https://github.com/urbozz/paxton10-ha/wiki/FAQ) in the wiki.
 
@@ -354,7 +356,7 @@ logger:
 
 1. In Home Assistant, go to **Settings > Devices & services > Paxton10**.
 2. Click the three dots, then **Delete**.
-3. Optional: remove the integration's files. If you installed it from the Marketplace, go to **Settings > Marketplace > Paxton10**, then select **⋮ > Uninstall**. **Delete and uninstall** there also does step 2 for you. On Home Assistant 2026.10, open **HACS > Paxton10 > ⋮ > Remove**. If you installed it manually, delete `custom_components/paxton10`, then restart Home Assistant.
+3. Optional: remove the integration's files. If you installed it from the Marketplace, Home Assistant offers this as soon as you delete the integration: select **Uninstall**. To do it later, go to **Settings > Marketplace > Paxton10**, then select **⋮ > Uninstall**. If you start there instead, **Delete and uninstall** does step 2 for you. On Home Assistant 2026.10, open **HACS > Paxton10 > ⋮ > Remove**. If you installed it manually, delete `custom_components/paxton10`, then restart Home Assistant.
 4. Optional: delete or disable the Home Assistant account in Paxton10.
 
 ## Development
