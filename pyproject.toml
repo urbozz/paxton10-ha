@@ -3,9 +3,17 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+# Newer Home Assistant versions must set up their httpx alias before anything imports httpx.
+addopts = "-p no:respx"
 
 [tool.coverage.run]
 source = ["custom_components.paxton10"]
 
 [tool.mypy]
 strict = true
+
+# async_entity_id_changed is new in Home Assistant 2026.11. The type: ignore on its super() call is
+# needed on the minimum version and unused on newer ones.
+[[tool.mypy.overrides]]
+module = "custom_components.paxton10.event"
+warn_unused_ignores = false

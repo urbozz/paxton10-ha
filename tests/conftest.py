@@ -12,7 +12,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.paxton10.api import (
     PaxtonClient,
@@ -28,6 +27,8 @@ from custom_components.paxton10.const import (
     DOMAIN,
     ROUTE_DIRECT,
 )
+
+from .ha_kit import MockConfigEntry
 
 SITE_ID = "00000000-0000-4000-8000-000000000001"
 USERNAME = "ha@example.com"

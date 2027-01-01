@@ -1,0 +1,38 @@
+name: Home Assistant beta
+
+# The Tests workflow uses the minimum version. This one finds changes and deprecations that are on
+# their way, before they reach a stable release.
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  beta:
+    name: Tests and types on the newest beta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      # Home Assistant's own test kit: each release pins the matching Home Assistant version, betas
+      # included. Not requirements_test.txt, whose kit is for the minimum version: don't mix the two.
+      - run: pip install --pre pytest-homeassistant
+      - run: pip install mypy
+      - run: python -c "from homeassistant.const import __version__; print(__version__)"
+      - run: mypy custom_components/paxton10
+        if: always()
+      - name: pytest, with no deprecation warnings about this integration
+        if: always()
+        run: |
+          set -o pipefail
+          pytest -o log_cli=true -o log_cli_level=WARNING | tee pytest.log
+          if grep -E "custom integration 'paxton10'|used from paxton10" pytest.log; then
+            echo "::error::Home Assistant logged a deprecation warning about this integration"
+            exit 1
+          fi

@@ -5,13 +5,17 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigEntry
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.paxton10.api import password_hash
-from custom_components.paxton10.config_flow import door_sample, normalize_target
+from custom_components.paxton10.config_flow import (
+    Paxton10ConfigFlow,
+    door_sample,
+    normalize_target,
+)
 from custom_components.paxton10.const import (
     CONF_PASSWORD_HASH,
     CONF_ROUTE,
@@ -199,9 +203,15 @@ async def test_reauth_wrong_site(hass: HomeAssistant, server: FakeServer) -> Non
     assert result["reason"] == "wrong_site"
 
 
+def migrated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Mark the entry as migrated, as loading it does. Newer versions don't reconfigure one that isn't."""
+    hass.config_entries.async_update_entry(entry, minor_version=Paxton10ConfigFlow.MINOR_VERSION)
+
+
 async def test_reconfigure(hass: HomeAssistant, server: FakeServer) -> None:
     entry = make_entry()
     entry.add_to_hass(hass)
+    migrated(hass, entry)
     result = await entry.start_reconfigure_flow(hass)
     assert result["step_id"] == "reconfigure"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ROUTE: ROUTE_REMOTE})
@@ -225,6 +235,7 @@ async def test_reconfigure(hass: HomeAssistant, server: FakeServer) -> None:
 async def test_reconfigure_wrong_site(hass: HomeAssistant, server: FakeServer) -> None:
     entry = make_entry()
     entry.add_to_hass(hass)
+    migrated(hass, entry)
     hass.config_entries.async_update_entry(entry, unique_id="another-site")
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ROUTE: ROUTE_DIRECT})
@@ -236,6 +247,7 @@ async def test_reconfigure_switches_account(hass: HomeAssistant, server: FakeSer
     """Reconfigure can move the integration to another account on the same site, keeping its entities."""
     entry = make_entry()
     entry.add_to_hass(hass)
+    migrated(hass, entry)
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ROUTE: ROUTE_DIRECT})
     assert result["step_id"] == "reconfigure_server_direct"
@@ -270,6 +282,7 @@ async def test_reconfigure_switches_account(hass: HomeAssistant, server: FakeSer
 async def test_reconfigure_keeps_password_for_same_account(hass: HomeAssistant, server: FakeServer) -> None:
     entry = make_entry()
     entry.add_to_hass(hass)
+    migrated(hass, entry)
     result = await entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ROUTE: ROUTE_DIRECT})
     with patch("custom_components.paxton10.async_setup_entry", return_value=True):

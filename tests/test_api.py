@@ -11,7 +11,6 @@ import aiohttp
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.paxton10.api import (
     RECORD_SEPARATOR,
@@ -25,6 +24,8 @@ from custom_components.paxton10.api import (
     password_hash,
 )
 from custom_components.paxton10.connection import create_client
+
+from .ha_kit import AiohttpClientMocker
 
 RELEASE = "/api/v2/System/ActivateAppliances"
 PASSWORD_SHA1 = "5baa61e4c9b93f3f0682250b6cf8331b7ee68fd8"  # gitleaks:allow (SHA-1 of "password")
