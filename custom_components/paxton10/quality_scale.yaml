@@ -78,7 +78,7 @@ rules:
   icon-translations: done
   reconfiguration-flow: done
   repair-issues: done  # fallback route in use
-  stale-devices: done  # removed on rediscovery; manual removal allowed once gone from the server
+  stale-devices: done  # removed once two full reads in a row lack it, never on an empty list; manual removal allowed once gone
 
   # Platinum
   async-dependency: done

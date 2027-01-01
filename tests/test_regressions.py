@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 
+from custom_components.paxton10 import async_remove_config_entry_device
 from custom_components.paxton10.api import (
     RECORD_SEPARATOR,
     PaxtonError,
@@ -218,6 +219,7 @@ async def test_issue4_device_that_returns_is_re_added(hass: HomeAssistant, serve
     gate = server.groups[3002]["Appliances"]
     server.groups[3002]["Appliances"] = []
     await coordinator(entry)._async_rediscover()
+    await coordinator(entry)._async_rediscover()
     await hass.async_block_till_done()
     assert entity_id(hass, "button", 2002, "open") is None
 
@@ -254,6 +256,7 @@ async def test_issue6_no_serial_in_names_diagnostics_or_log(
     assert "C1300" not in str(diag) and "C4001" not in str(diag)
 
     server.controllers = [controller(4001, 2001)]
+    await coordinator(entry)._async_rediscover()
     await coordinator(entry)._async_rediscover()
     assert f"{SITE_ID}_1300" in caplog.text
     assert "C1300" not in caplog.text
@@ -879,3 +882,100 @@ async def test_sign_in_failures_warn_once_per_outage(
     server.status["/token"] = 502
     await attempt()  # the next outage warns again
     assert len(warnings()) == 3
+
+
+# Review (v0.7.20): an incomplete reply mustn't remove doors, along with the user's changes to them.
+
+
+def has_device(hass: HomeAssistant, entry: Any, paxton_id: int) -> bool:
+    ident = (DOMAIN, f"{SITE_ID}_{paxton_id}")
+    return dr.async_get(hass).async_get_device_by_identifier(ident, entry.entry_id) is not None
+
+
+async def test_empty_door_list_never_removes_doors(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    server.groups = {}
+    for _ in range(3):
+        await coordinator(entry)._async_rediscover()
+        await hass.async_block_till_done()
+    assert has_device(hass, entry, 2001) and has_device(hass, entry, 2002)
+    assert state(hass, "binary_sensor", 2001, "lock") == "off"  # still available, and still polled
+
+
+async def test_door_back_after_one_miss_starts_afresh(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    gate = server.groups[3002]["Appliances"]
+    for appliances in ([], gate, []):
+        server.groups[3002]["Appliances"] = appliances
+        await coordinator(entry)._async_rediscover()
+        await hass.async_block_till_done()
+        assert has_device(hass, entry, 2002)
+    await coordinator(entry)._async_rediscover()
+    assert not has_device(hass, entry, 2002)
+
+
+async def test_incomplete_reply_at_startup_keeps_devices(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    gate = server.groups[3002]["Appliances"]
+    server.groups[3002]["Appliances"] = []
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert has_device(hass, entry, 2002)
+
+    # The gate is back at the next check, and so are its entities.
+    server.groups[3002]["Appliances"] = gate
+    await coordinator(entry)._async_rediscover()
+    await hass.async_block_till_done()
+    assert has_device(hass, entry, 2002)
+    assert state(hass, "binary_sensor", 2002, "lock") == STATE_ON
+
+
+async def test_door_removed_while_stopped_goes_at_the_next_check(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    server.groups[3002]["Appliances"] = []
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await coordinator(entry)._async_rediscover()
+    assert not has_device(hass, entry, 2002)
+
+
+async def test_empty_door_list_at_startup_is_not_a_miss(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    groups, gate = server.groups, server.groups[3002]["Appliances"]
+    server.groups = {}
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    server.groups = groups
+    server.groups[3002]["Appliances"] = []
+    await coordinator(entry)._async_rediscover()
+    assert has_device(hass, entry, 2002)  # the first read that says anything about it
+    server.groups[3002]["Appliances"] = gate
+
+
+async def test_empty_controller_list_never_removes_controllers(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    server.controllers = []
+    for _ in range(3):
+        await coordinator(entry)._async_rediscover()
+    assert has_device(hass, entry, 4001) and has_device(hass, entry, 4002)
+
+
+async def test_kept_door_can_be_deleted_and_comes_back(hass: HomeAssistant, server: FakeServer) -> None:
+    entry = await setup(hass)
+    registry = dr.async_get(hass)
+    gate = registry.async_get_device_by_identifier((DOMAIN, f"{SITE_ID}_2002"), entry.entry_id)
+    assert gate and not await async_remove_config_entry_device(hass, entry, gate)
+    groups = server.groups
+    server.groups = {}
+    await coordinator(entry)._async_rediscover()
+    assert await async_remove_config_entry_device(hass, entry, gate)
+    registry.async_remove_device(gate.id)
+    await hass.async_block_till_done()
+    await coordinator(entry)._async_rediscover()
+    await hass.async_block_till_done()
+    assert not has_device(hass, entry, 2002) and has_device(hass, entry, 2001)
+
+    server.groups = groups
+    await coordinator(entry)._async_rediscover()
+    await hass.async_block_till_done()
+    assert state(hass, "binary_sensor", 2002, "lock") == STATE_ON

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import Unpack
 
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -26,39 +25,28 @@ def server_device_info(coordinator: Paxton10Coordinator) -> DeviceInfo:
     )
 
 
-def _device_info(parent: str | None, **info: Unpack[DeviceInfo]) -> DeviceInfo:
-    """Device info, linked to its parent device when there is one.
-
-    via_device_id goes to the constructor: Home Assistant 2026.12 turned DeviceInfo into a
-    dataclass and deprecated setting keys on it afterwards. The constructor works on both.
-    """
-    if parent:
-        return DeviceInfo(**info, via_device_id=parent)
-    return DeviceInfo(**info)
-
-
 def door_device_info(coordinator: Paxton10Coordinator, door: Door) -> DeviceInfo:
     sid = coordinator.site_id
     # Doors hang off the controller that drives them, so the device page shows the wiring.
-    return _device_info(
-        coordinator.door_parent_device_id(door.entity_id),
+    return DeviceInfo(
         identifiers={(DOMAIN, f"{sid}_{door.entity_id}")},
         manufacturer=MANUFACTURER,
         model=door_model(door.appliance_type),
         name=door.name,
+        via_device_id=coordinator.door_parent_device_id(door.entity_id),
     )
 
 
 def hardware_device_info(coordinator: Paxton10Coordinator, device: Device) -> DeviceInfo:
     sid = coordinator.site_id
-    return _device_info(
-        coordinator.server_device_id,
+    return DeviceInfo(
         identifiers={(DOMAIN, f"{sid}_{device.entity_id}")},
         manufacturer=MANUFACTURER,
         model=hardware_model(device),
         name=device.name,
         serial_number=device.serial,
         sw_version=device.firmware,
+        via_device_id=coordinator.server_device_id,
     )
 
 

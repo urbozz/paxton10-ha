@@ -55,6 +55,8 @@ MAX_BACKOFF = 300
 SEEN_EVENT_IDS = 1000  # well over one page, so an event never comes back as new
 EVENTS_PATH = f"/api/v2/Events/?page=0&pageSize={EVENT_PAGE_SIZE}"
 RECONCILE_INTERVAL = 300  # while live, also read the event log this often, in case a push was lost
+RECONCILE_RETRY = 30  # after a failed read of it while live, try again this soon
+RECONCILE_WARN_AFTER = 3  # warn once this many of those reads in a row have failed
 NOT_DIRECT_RECHECK = 300  # with no live feed on the active route, poll this long before checking again
 _sleep = asyncio.sleep  # tests replace this, not asyncio.sleep itself
 _monotonic = time.monotonic  # and this
@@ -155,6 +157,7 @@ class PollingSource(UpdateSource):
         self.auth_failed = False
         self.events_forbidden = False  # the account can't read the event log (Paxton's Reports permission)
         self.mode = MODE_POLLING  # how events arrive, for diagnostics
+        self._reconcile_failures = 0  # event log reads in a row that failed while live
         self._door_pushed_at: dict[int, float] = {}  # door id -> when its last live state arrived
 
     def set_site(self, site: Site) -> None:
@@ -430,10 +433,10 @@ class LiveSource(PollingSource):
             await hub.invoke(METHOD_SUBSCRIBE_EVENTS, live_event_filter(self._site.server.utc_offset_minutes))
             await self._subscribe_door_states(hub)
             # Catch up on anything logged before the subscription took effect.
-            await self._poll_once()
+            caught_up = await self._reconcile()
             self._set_mode(MODE_LIVE)
             failures = 0
-            await self._listen(hub)
+            await self._listen(hub, caught_up)
         except PaxtonAuthError:
             raise
         except HubUnauthorized as err:
@@ -469,9 +472,32 @@ class LiveSource(PollingSource):
         except PaxtonError as err:
             _LOGGER.debug("Paxton10 live door state unavailable, door state is polled instead: %s", err)
 
-    async def _listen(self, hub: LiveFeed) -> None:
+    async def _reconcile(self) -> bool:
+        """Read the event log while the live feed is up. Returns False if the read failed.
+
+        The feed already delivers events, so this read is only a safety net. A failure doesn't make
+        entities unavailable: the summary read, every 30 seconds, shows whether Paxton can be
+        reached. The next read that works picks up anything the feed missed.
+        """
+        if await self._poll_once(report=False):
+            if self._reconcile_failures >= RECONCILE_WARN_AFTER:
+                _LOGGER.info("The Paxton10 event log can be read again")
+            self._reconcile_failures = 0
+            return True
+        self._reconcile_failures += 1
+        if self._reconcile_failures == RECONCILE_WARN_AFTER:
+            _LOGGER.warning(
+                "The Paxton10 event log can't be read, so an event the live feed misses may not appear. "
+                "Live events and door states still work"
+            )
+        if self._callback:
+            # The feed has taken over, so clear a failure left from polling the log without it.
+            await self._callback(SourceUpdate(KIND_EVENTS))
+        return False
+
+    async def _listen(self, hub: LiveFeed, caught_up: bool) -> None:
         """Hold the long poll and deliver pushes until the hub fails."""
-        last_reconcile = _monotonic()
+        next_reconcile = _monotonic() + (RECONCILE_INTERVAL if caught_up else RECONCILE_RETRY)
         while True:
             messages = await hub.poll()
             states = [row for message in messages for row in door_state_rows(message)]
@@ -490,17 +516,17 @@ class LiveSource(PollingSource):
                     # A failed lookup only costs the name, so it doesn't make entities unavailable.
                     await self._poll_once(report=False)
                 await self._deliver(events)
-            if not self.events_forbidden and _monotonic() - last_reconcile >= RECONCILE_INTERVAL:
-                await self._poll_once()
-                last_reconcile = _monotonic()
+            if not self.events_forbidden and _monotonic() >= next_reconcile:
+                ok = await self._reconcile()
+                next_reconcile = _monotonic() + (RECONCILE_INTERVAL if ok else RECONCILE_RETRY)
 
     def _parse_newest_first(self, rows: list[dict[str, Any]]) -> list[DoorEvent]:
         events = [e for e in (self._parse(r) for r in rows) if e]
         # A push can hold several rows. Order them like a log page, newest first, by event time.
         return sorted(events, key=lambda e: e.time or NO_TIME, reverse=True)
 
-    async def _poll_once(self, report: bool = True) -> None:
-        """One event poll. Raises PaxtonAuthError; other failures never escape.
+    async def _poll_once(self, report: bool = True) -> bool:
+        """One event poll. Returns whether it worked. Raises PaxtonAuthError; other failures never escape.
 
         With report, a failed read is reported like the polling loop's, which marks entities
         unavailable until a read succeeds. Without it, the failure is only logged.
@@ -517,6 +543,8 @@ class LiveSource(PollingSource):
                 _LOGGER.debug("Paxton10 event log read failed: %s", err)
             elif self._callback:
                 await self._callback(SourceUpdate(KIND_EVENTS, error=err))
+            return False
+        return True
 
     async def _poll_for(self, seconds: float) -> None:
         """Poll events at the event interval for about this long, starting now."""

@@ -14,10 +14,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_capture_events,
-)
 
 from custom_components.paxton10.api import PaxtonAuthError, PaxtonError, password_hash
 from custom_components.paxton10.const import (
@@ -35,6 +31,7 @@ from custom_components.paxton10.logbook import async_describe_events
 from custom_components.paxton10.source import PollingSource, SourceUpdate
 
 from .conftest import SITE_ID, FakeServer, controller, eid, entity_id, event, make_entry
+from .ha_kit import MockConfigEntry, async_capture_events
 
 RELEASE = "/api/v2/System/ActivateAppliances"
 EVENTS = "/api/v2/Events/?page=0&pageSize=50"
@@ -98,7 +95,7 @@ async def test_setup_and_unload(hass: HomeAssistant, server: FakeServer) -> None
     devices = dr.async_get(hass)
     door = devices.async_get_device_by_identifier((DOMAIN, f"{SITE_ID}_2001"), entry.entry_id)
     # No suggested area: door names already carry the group, and HA 2026.10 puts the area in entity IDs.
-    assert door and door.suggested_area is None
+    assert door and door.area_id is None
     assert devices.async_get_device_by_identifier((DOMAIN, f"{SITE_ID}_1500"), entry.entry_id) is None
     hub = devices.async_get_device_by_identifier((DOMAIN, SITE_ID), entry.entry_id)
     ctrl = devices.async_get_device_by_identifier((DOMAIN, f"{SITE_ID}_4001"), entry.entry_id)
@@ -508,7 +505,13 @@ async def test_rediscovery_adds_and_removes_devices(hass: HomeAssistant, server:
     await coordinator(entry)._async_rediscover()
     await hass.async_block_till_done()
 
+    # The new door is added at once. The gate stays until a second read confirms it's gone.
+    assert devices.async_get_device_by_identifier((DOMAIN, f"{SITE_ID}_2002"), entry.entry_id)
+    assert state(hass, "binary_sensor", 2002, "lock") == STATE_ON
+    await coordinator(entry)._async_rediscover()
+    await hass.async_block_till_done()
     assert devices.async_get_device_by_identifier((DOMAIN, f"{SITE_ID}_2002"), entry.entry_id) is None
+    assert 2002 not in coordinator(entry).data.doors
     assert entity_id(hass, "button", 1200, "open")
     assert state(hass, "event", 1200, "door_event") == STATE_UNKNOWN
 
@@ -611,3 +614,18 @@ async def test_logbook_credential_name(hass: HomeAssistant, server: FakeServer) 
         "logged access permitted by Test User (credential: Replacement fob)",
         "logged exit request",
     ]
+
+
+async def test_event_entity_survives_a_rename(hass: HomeAssistant, server: FakeServer) -> None:
+    """Home Assistant 2026.11 renames in place; older versions remove and re-add. Both keep working."""
+    entry = await setup(hass)
+    old = entity_id(hass, "event", 2001, "door_event")
+    assert old
+    er.async_get(hass).async_update_entity(old, new_entity_id="event.front_door")
+    await hass.async_block_till_done()
+    server.events.append(event(101))
+    await source(entry).poll_events()
+    await hass.async_block_till_done()
+    assert hass.states.get(old) is None
+    renamed = hass.states.get("event.front_door")
+    assert renamed and renamed.attributes["event_id"] == eid(101)

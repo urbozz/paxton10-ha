@@ -652,6 +652,53 @@ async def test_failed_name_lookup_keeps_entities_available(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
+async def test_failed_reconcile_keeps_entities_available(
+    hass: HomeAssistant,
+    server: FakeServer,
+    hub: FakeHub,
+    fast_sleep: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Review (v0.7.20): with the live feed up, a failed event log read isn't an outage."""
+    clock = {"now": 0.0}
+    monkeypatch.setattr(source_mod, "_monotonic", lambda: clock["now"])
+    entry = await setup(hass)
+    src = live(entry)
+    await until(lambda: src.mode == MODE_LIVE)
+    fired = capture(hass)
+    server.status[EVENTS] = 502
+    server.events.append(event(101))  # an event the feed never delivers
+    clock["now"] = source_mod.RECONCILE_INTERVAL + 1
+    for n in range(1, source_mod.RECONCILE_WARN_AFTER + 2):
+        reads = len(server.sent("POST", EVENTS))
+        hub.pushes.put_nowait({"C": "c9", "M": []})
+        await until(lambda reads=reads: len(server.sent("POST", EVENTS)) > reads, hass)  # type: ignore[misc]
+        assert entry.runtime_data.last_update_success
+        warned = caplog.text.count("event log can't be read")
+        assert warned == (1 if n >= source_mod.RECONCILE_WARN_AFTER else 0)
+        clock["now"] += source_mod.RECONCILE_RETRY + 1  # the next try doesn't wait 5 minutes
+    server.status.clear()
+    hub.pushes.put_nowait({"C": "c10", "M": []})
+    await until(lambda: len(fired) == 1, hass)
+    assert "event log can be read again" in caplog.text
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_live_feed_clears_an_event_log_failure(
+    hass: HomeAssistant, server: FakeServer, hub: FakeHub, fast_sleep: list[float]
+) -> None:
+    """Without the feed, a failed event log read is an outage. Once the feed connects, it isn't."""
+    hub.direct["on"] = False  # type: ignore[attr-defined]
+    entry = await setup(hass)
+    server.status[EVENTS] = 502
+    await until(lambda: not entry.runtime_data.last_update_success, hass)
+    hub.direct["on"] = True  # type: ignore[attr-defined]
+    await until(lambda: live(entry).mode == MODE_LIVE, hass)
+    await until(lambda: entry.runtime_data.last_update_success, hass)
+    await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_hub_allows_status_subscriptions_only() -> None:
     from custom_components.paxton10 import hub as hub_mod
 

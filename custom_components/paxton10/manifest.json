@@ -1,10 +1,17 @@
 {
   "domain": "paxton10",
   "name": "Paxton10",
+  "categories": [
+    "security_safety.locks_access"
+  ],
   "codeowners": [
     "@urbozz"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud",
+    "network"
+  ],
   "documentation": "https://github.com/urbozz/paxton10-ha",
   "integration_type": "hub",
   "iot_class": "local_push",

@@ -37,7 +37,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: Paxton10ConfigEntry) -> 
         raise
     entry.runtime_data = coordinator
     coordinator.register_server_device()
-    coordinator.remove_stale_devices(coordinator.data)
+    coordinator.note_missing_at_setup()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     async def _async_stop(_event: Event) -> None:
@@ -58,5 +58,4 @@ async def async_remove_config_entry_device(
     hass: HomeAssistant, entry: Paxton10ConfigEntry, device: dr.DeviceEntry
 ) -> bool:
     """Allow deleting a device only once the server no longer has it."""
-    current = Paxton10Coordinator.current_identifiers(entry.runtime_data.data)
-    return not any(i[0] == DOMAIN and i in current for i in device.identifiers)
+    return entry.runtime_data.async_delete_device({i[1] for i in device.identifiers if i[0] == DOMAIN})

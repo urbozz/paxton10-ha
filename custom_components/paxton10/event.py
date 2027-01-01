@@ -38,6 +38,14 @@ class DoorEventEntity(DoorEntity, EventEntity):
         self.async_on_remove(self.coordinator.async_add_event_listener(self.door_id, self._handle_event))
 
     @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Opt in to renames without removing and re-adding the entity (Home Assistant 2026.11).
+
+        Nothing to move: the subscription goes by door id, not entity id. Older versions never call this.
+        """
+        super().async_entity_id_changed(old_entity_id)  # type: ignore[misc]
+
+    @callback
     def _handle_event(self, event: DoorEvent) -> None:
         attributes: dict[str, object] = {"event_id": event.event_id, "event_type_id": event.event_type_id}
         if event.time:

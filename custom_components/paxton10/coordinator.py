@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
@@ -104,10 +104,14 @@ class Paxton10Coordinator(DataUpdateCoordinator[Site]):
         self.source: UpdateSource | None = None
         self._event_listeners: dict[int | None, list[EventListener]] = {}
         self._unsub_rediscover: CALLBACK_TYPE | None = None
-        self.server_device_id: str | None = None
+        self.server_device_id: str  # set by register_server_device, before any entity exists
         # Reads whose last poll failed. Entities stay unavailable until each one succeeds again.
         self._failing: set[str] = set()
         self._forget_listeners: list[ForgetListener] = []
+        # Identifiers the last full read didn't return. One that's missing again is removed.
+        self._missing: set[str] = set()
+        # Doors the last full read didn't return, kept in the layout until that's confirmed.
+        self._kept: set[str] = set()
 
     @property
     def site_id(self) -> str:
@@ -156,7 +160,7 @@ class Paxton10Coordinator(DataUpdateCoordinator[Site]):
                 )
 
     @callback
-    def door_parent_device_id(self, door_id: int) -> str | None:
+    def door_parent_device_id(self, door_id: int) -> str:
         """The registry id of the controller that drives the door, else the server's."""
         registry = dr.async_get(self.hass)
         for hw in self.data.devices.values():
@@ -258,6 +262,8 @@ class Paxton10Coordinator(DataUpdateCoordinator[Site]):
         except PaxtonError as err:
             _LOGGER.debug("Paxton10 rediscovery failed, keeping the current layout: %s", err)
             return
+        confirmed = self._confirm_missing(site)
+        site = self._keep_doors(site, confirmed)
         if isinstance(self.source, PollingSource):
             self.source.set_site(site)
         # Keep the door states already known: a live push may have landed while this read was in
@@ -265,25 +271,110 @@ class Paxton10Coordinator(DataUpdateCoordinator[Site]):
         site = replace(site, door_states={**site.door_states, **self.data.door_states})
         self._update_fallback_issue()
         self._publish(site)
-        self.remove_stale_devices(site)
+        self._remove_devices(confirmed)
 
     @callback
-    def remove_stale_devices(self, site: Site) -> None:
+    def note_missing_at_setup(self) -> None:
+        """Compare the registry with the first read, for what went while Home Assistant was stopped.
+
+        One read isn't proof, so the next rediscovery removes what's still missing. Controllers and
+        entry panels go at once if the user has just turned them off.
+        """
+        self._missing = self._missing_from(self.data)
+        if not self.options.include_hardware:
+            hardware = {ident for ident in self._missing if not self._is_door(ident)}
+            self._missing -= hardware
+            self._remove_devices(hardware)
+
+    def _current(self, site: Site) -> set[str]:
+        return {ident for _, ident in self.current_identifiers(site)}
+
+    @callback
+    def _registered(self) -> set[str]:
         registry = dr.async_get(self.hass)
-        current = self.current_identifiers(site)
-        prefix = f"{site.server.site_id}_"
+        devices = dr.async_entries_for_config_entry(registry, self.config_entry.entry_id)
+        return {i[1] for device in devices for i in device.identifiers if i[0] == DOMAIN}
+
+    @callback
+    def _is_door(self, ident: str) -> bool:
+        """Only doors have an event entity, and it can't be created for anything else."""
+        return er.async_get(self.hass).async_get_entity_id("event", DOMAIN, f"{ident}_door_event") is not None
+
+    @callback
+    def _missing_from(self, site: Site) -> set[str]:
+        """The identifiers we know that this full read should have returned but didn't.
+
+        A reply with no doors at all says nothing about any door: a site doesn't lose them all at
+        once. The same goes for a reply with no controllers, unless the user has turned them off.
+        """
+        missing = (self._registered() | self._current(self.data)) - self._current(site)
+        doors = {f"{self.site_id}_{i}" for i in self.data.doors} | {i for i in missing if self._is_door(i)}
+        if not site.doors:
+            missing -= doors
+        if self.options.include_hardware and not any(d.kind == KIND_CONTROLLER for d in site.devices.values()):
+            missing &= doors
+        return missing
+
+    @callback
+    def _confirm_missing(self, site: Site) -> set[str]:
+        """The identifiers missing from this full read and from the one before it.
+
+        Removing a door also removes its entities and the user's changes to them, so one incomplete
+        reply, for example while Paxton starts up, mustn't do it.
+        """
+        missing = self._missing_from(site)
+        confirmed = missing & self._missing
+        self._missing = missing - confirmed
+        if self._missing:
+            _LOGGER.debug("Missing from Paxton10, to be removed if still missing next time: %s", sorted(self._missing))
+        return confirmed
+
+    def _keep_doors(self, site: Site, confirmed: set[str]) -> Site:
+        """Put back doors that are missing but not confirmed gone, so they stay available meanwhile."""
+        kept = {
+            door_id: door
+            for door_id, door in self.data.doors.items()
+            if door_id not in site.doors and f"{self.site_id}_{door_id}" not in confirmed
+        }
+        self._kept = {f"{self.site_id}_{door_id}" for door_id in kept}
+        return replace(site, doors={**site.doors, **kept}) if kept else site
+
+    @callback
+    def async_delete_device(self, idents: set[str]) -> bool:
+        """The user wants to delete a device. Returns False if the server still has it."""
+        if idents & (self._current(self.data) - self._kept):
+            return False
+        doors = {i: door for i, door in self.data.doors.items() if f"{self.site_id}_{i}" not in idents}
+        if len(doors) != len(self.data.doors):
+            self.data = replace(self.data, doors=doors)
+            if isinstance(self.source, PollingSource):
+                self.source.set_site(self.data)
+        self._kept -= idents
+        self._forget(idents)
+        return True
+
+    @callback
+    def _forget(self, idents: Iterable[str]) -> None:
+        """Platforms forget these ids, so the entities come back if the device reappears."""
+        prefix = f"{self.site_id}_"
+        for ident in idents:
+            if ident.startswith(prefix) and ident[len(prefix) :].isdigit():
+                for forget in list(self._forget_listeners):
+                    forget(int(ident[len(prefix) :]))
+
+    @callback
+    def _remove_devices(self, idents: set[str]) -> None:
+        if not idents:
+            return
+        registry = dr.async_get(self.hass)
         for device in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):
             ours = [i[1] for i in device.identifiers if i[0] == DOMAIN]
-            if not ours or any((DOMAIN, i) in current for i in ours):
+            if not ours or not idents.issuperset(ours):
                 continue
             # Log the Paxton entity id, not the name: a generated name can contain a serial.
             _LOGGER.info("Removing Paxton10 device that's no longer on the server: %s", ", ".join(ours))
             registry.async_remove_device(device.id)
-            # Platforms forget the id, so the entities come back if the device reappears.
-            for ident in ours:
-                if ident.startswith(prefix) and ident[len(prefix) :].isdigit():
-                    for forget in list(self._forget_listeners):
-                        forget(int(ident[len(prefix) :]))
+            self._forget(ours)
 
     @callback
     def async_add_forget_listener(self, listener: ForgetListener) -> CALLBACK_TYPE:

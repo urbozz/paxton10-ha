@@ -214,9 +214,11 @@ Each event also appears in **Logbook**, and in the door's **Activity** on its de
 - **Door lock state:** live on the same feed, and also read every 30 seconds. A poll never overwrites a newer live update.
 - **Summary:** every 30 seconds. The figures are Paxton's own, and Paxton doesn't always keep them up to date: see [Known limitations](#known-limitations).
 - **Controllers and entry panels** (connectivity, status, battery, power supply, firmware), only with **Include controllers and entry panels** on: the full list is large, about 57 KB per controller, so it's read only when needed. That's straight away when the summary's offline device or unacknowledged alarm count changes, or when a controller reports a hardware event (such as a restart, a reinstate, going offline or online, a power failure, or a low battery), and otherwise every 10 minutes (30 minutes on Remote). The hourly layout check reads the list too, and counts as one of these reads. A restart or reinstate shows within about a second, through its hardware event. Going offline should log a hardware event too, but that hasn't been seen on a live site yet; failing that, it shows once Paxton's offline device count changes, or at the next controller read. A change that moves neither count and logs no event, such as a firmware version, can take up to 10 minutes (30 on Remote) to show.
-- **Layout:** every hour, the integration reads the device tree again, and the controller list if **Include controllers and entry panels** is on. It adds new doors and devices, and removes devices that are no longer on the server.
+- **Layout:** every hour, the integration reads the device tree again, and the controller list if **Include controllers and entry panels** is on. It adds new doors and devices at once. It removes a door or device only when two of these checks in a row don't find it, so one incomplete reply from Paxton can't remove your doors. Until then, a missing door keeps its last known state. If Paxton returns no doors at all, or no controllers at all, the integration treats that as a fault and keeps them. You can delete a device yourself, from its page, once it's gone from the server.
 
-If the device read or an event log read fails, every entity becomes unavailable and Home Assistant logs it once. Entities stay unavailable until the read that failed succeeds again. A success on the other read doesn't hide the failure. Each read retries with backoff up to 5 minutes. Tokens last 12 hours. The integration signs in again by itself when a token expires. After a failed sign-in, it waits 10 seconds before the next one, doubling up to 5 minutes. If Paxton says the username or password is wrong, polling stops and Home Assistant asks you to sign in again, so a changed password can't lock the account. While the Paxton server starts up, for example after an upgrade, Paxton can refuse a sign-in for a short time without saying the credentials are wrong. The integration retries that, and only asks you to sign in again if it lasts 15 minutes.
+If the device read fails, every entity becomes unavailable and Home Assistant logs it once. An event log read that fails does the same only while the live feed is down. Entities stay unavailable until the read that failed succeeds again. A success on the other read doesn't hide the failure. Each read retries with backoff up to 5 minutes. Tokens last 12 hours. The integration signs in again by itself when a token expires. After a failed sign-in, it waits 10 seconds before the next one, doubling up to 5 minutes. If Paxton says the username or password is wrong, polling stops and Home Assistant asks you to sign in again, so a changed password can't lock the account. While the Paxton server starts up, for example after an upgrade, Paxton can refuse a sign-in for a short time without saying the credentials are wrong. The integration retries that, and only asks you to sign in again if it lasts 15 minutes.
+
+While the live feed is up, a failed event log read leaves entities available, because the feed still delivers events. The integration tries the read again after at least 30 seconds, and usually within two minutes. If three of those reads in a row fail, it logs one warning.
 
 An event never fires twice, even when it arrives both live and from the event log. A live feed failure on its own doesn't make entities unavailable, because the event log covers the gap. Home Assistant logs at info level when the live feed connects and when it falls back to polling. Diagnostics show which is in use as `event_source`: `live` or `polling`.
 
@@ -224,7 +226,23 @@ On Direct, the live feed is an ASP.NET SignalR 2 long poll at `/signalr` on the 
 
 ## Examples
 
-Notify when a door is forced:
+Notify when a particular door is forced. In the automation editor, this is the **Event received** trigger on the door's event entity:
+
+```yaml
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: event.main_entrance_door
+    options:
+      event_type:
+        - forced
+actions:
+  - action: notify.notify
+    data:
+      message: Main entrance door was forced open
+```
+
+Notify when any door is forced, including doors added later. This uses the `paxton10_event` bus event, which also names the door:
 
 ```yaml
 triggers:
@@ -360,6 +378,8 @@ uv venv -p 3.14 .venv && uv pip install -p .venv/bin/python -r requirements_test
 ```
 
 CI runs the same checks: ruff, mypy, and the tests, plus Home Assistant's hassfest and the HACS validation. The Marketplace still reads `hacs.json`, so that file and its validation stay.
+
+Once a week, a separate job runs mypy and the tests against the newest Home Assistant beta, using Home Assistant's own `pytest-homeassistant` kit, and fails on any deprecation warning about this integration. It's an early warning, so a failure there doesn't mean the current release is broken.
 
 Before a release, test on a real system: add the integration over Direct and then over Remote, confirm the entities, and test door release on one door with someone watching it.
 
