@@ -379,9 +379,17 @@ uv venv -p 3.14 .venv && uv pip install -p .venv/bin/python -r requirements_test
 
 CI runs the same checks: ruff, mypy, and the tests, plus Home Assistant's hassfest and the HACS validation. The Marketplace still reads `hacs.json`, so that file and its validation stay.
 
-Every day around Home Assistant's monthly beta week (the 24th to the 7th), and every Monday, a separate job runs mypy and the tests against the newest Home Assistant beta, using Home Assistant's own `pytest-homeassistant` kit, and fails on any deprecation warning about this integration. It's an early warning, so a failure there doesn't mean the current release is broken.
+Home Assistant usually releases on the first Wednesday of the month, and its first beta comes out a week earlier. Every day from the 24th to the 8th, which covers that week, and every Monday, a separate job runs mypy and the tests against the newest Home Assistant beta, using Home Assistant's own `pytest-homeassistant` kit, and fails on any deprecation warning about this integration. It's an early warning, so a failure there doesn't mean the current release is broken.
 
-Before a release, test on a real system: add the integration over Direct and then over Remote, confirm the entities, and test door release on one door with someone watching it.
+### Releasing
+
+Only changes to the integration itself need a release. Changes to the README, tests, or workflows only need a push.
+
+1. Test on a real system: add the integration over Direct and then over Remote, confirm the entities, and test door release on one door with someone watching it.
+2. Push the changes to `main`, and wait for the Tests and Validate checks to pass. Run the **Home Assistant beta** workflow by hand as well.
+3. Change `version` in `custom_components/paxton10/manifest.json`, in a commit of its own, for example `Release 1.2.3`.
+4. Tag that commit with the same version and a `v` in front, for example `v1.2.3`, and push the commit and the tag.
+5. Publish a GitHub release from the tag, with notes on what changed. The **Release asset** workflow checks that the tag matches the manifest, and attaches `paxton10.zip` if it's missing. The Marketplace and HACS install that file.
 
 ## Licence
 
