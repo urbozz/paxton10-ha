@@ -1,4 +1,6 @@
 pytest-homeassistant-custom-component==0.13.371
+# The version Home Assistant 2026.10.0 uses. The kit doesn't pin it, and needs a function that newer ones removed.
+habluetooth==7.1.2
 # Pinned: a new ruff release once changed its default rules and broke CI. Bump on purpose.
 mypy==2.4.0
 ruff==0.16.10

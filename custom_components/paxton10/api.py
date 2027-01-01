@@ -362,7 +362,7 @@ class RemoteTransport:
         if body is not None:
             inner["payload"] = body
         self._invocation += 1
-        fut = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[Response] = asyncio.get_running_loop().create_future()
         self._pending[message_id] = fut
         envelope = {
             "arguments": [json.dumps(inner)],
